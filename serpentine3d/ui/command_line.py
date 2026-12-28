@@ -176,13 +176,11 @@ class CommandLine(QWidget):
         mono.setStyleHint(QFont.StyleHint.TypeWriter)
 
         self.echo_view = _EchoView()
+        self.echo_view.setObjectName("commandHistory")
         self.echo_view.setReadOnly(True)
         self.echo_view.setFont(mono)
         self.echo_view.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.echo_view.setStyleSheet(
-            "QPlainTextEdit { background: #1b1c1f; border: none;"
-            " color: #85868a; padding: 2px 6px; }")
 
         self.prompt_label = QLabel("Command")
         self.prompt_label.setObjectName("commandPrompt")

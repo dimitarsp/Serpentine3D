@@ -1977,7 +1977,7 @@ class Viewport(QOpenGLWidget):
         GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glDepthFunc(GL.GL_LESS)          # a parallel view changes both
         self._clamp_depth(False)            # for its overlays, below
-        GL.glClearColor(*theme.VIEWPORT_BG_BOTTOM, 1.0)
+        GL.glClearColor(*theme.appearance(self.config).canvas_bottom, 1.0)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
 
         self._paint_background()
@@ -2063,12 +2063,13 @@ class Viewport(QOpenGLWidget):
 
     def _paint_background(self):
         """The gradient behind everything."""
+        look = theme.appearance(self.config)
         GL.glDisable(GL.GL_DEPTH_TEST)
         self._use(self._bg_prog)
         GL.glUniform3f(self._uloc(self._bg_prog, "uTop"),
-                       *theme.VIEWPORT_BG_TOP)
+                       *look.canvas_top)
         GL.glUniform3f(self._uloc(self._bg_prog, "uBottom"),
-                       *theme.VIEWPORT_BG_BOTTOM)
+                       *look.canvas_bottom)
         GL.glBindVertexArray(self._bg_vao)
         GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
         GL.glEnable(GL.GL_DEPTH_TEST)
@@ -2853,8 +2854,9 @@ class Viewport(QOpenGLWidget):
         # depth could only ever turn it away, as it did a grid clamped to
         # the back of a parallel view's slab (see _paint_frame).
         GL.glDisable(GL.GL_DEPTH_TEST)
-        self._draw_lines(self._grid["minor"], mvp, theme.GRID_MINOR)
-        self._draw_lines(self._grid["major"], mvp, theme.GRID_MAJOR)
+        look = theme.appearance(self.config)
+        self._draw_lines(self._grid["minor"], mvp, look.grid_minor)
+        self._draw_lines(self._grid["major"], mvp, look.grid_major)
         self._draw_lines(self._grid["axis_x"], mvp, theme.GRID_AXIS_X)
         self._draw_lines(self._grid["axis_y"], mvp, theme.GRID_AXIS_Y)
         GL.glEnable(GL.GL_DEPTH_TEST)
@@ -4137,7 +4139,8 @@ class Viewport(QOpenGLWidget):
         its own plane, with the lettering a hair further still."""
         a, b, c, d = text.frame_box()
         tris = rebased(np.array([a, b, c, a, c, d]), anchor)
-        colour = (1.0, 1.0, 1.0) if light else theme.TEXT_BACKGROUND
+        colour = ((1.0, 1.0, 1.0) if light
+                  else theme.appearance(self.config).text_background)
         self._preview.update(tris)
         self._set_line_uniforms(mvp, (*colour, 1.0))
         GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
@@ -5623,14 +5626,15 @@ class Viewport(QOpenGLWidget):
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
             GL.glEnable(GL.GL_DEPTH_TEST)
-            GL.glClearColor(*theme.VIEWPORT_BG_BOTTOM, 1.0)
+            look = theme.appearance(self.config)
+            GL.glClearColor(*look.canvas_bottom, 1.0)
             GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
             GL.glDisable(GL.GL_DEPTH_TEST)
             self._use(self._bg_prog)
             GL.glUniform3f(self._uloc(self._bg_prog, "uTop"),
-                           *theme.VIEWPORT_BG_TOP)
+                           *look.canvas_top)
             GL.glUniform3f(self._uloc(self._bg_prog, "uBottom"),
-                           *theme.VIEWPORT_BG_BOTTOM)
+                           *look.canvas_bottom)
             GL.glBindVertexArray(self._bg_vao)
             GL.glDrawArrays(GL.GL_TRIANGLE_STRIP, 0, 4)
             GL.glEnable(GL.GL_DEPTH_TEST)

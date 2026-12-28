@@ -13,7 +13,8 @@ from PySide6.QtGui import QAction, QCursor, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDockWidget, QFileDialog, QInputDialog, QMainWindow,
     QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QProgressDialog,
-    QStackedWidget, QTabBar, QTextEdit, QToolBar, QVBoxLayout, QWidget,
+    QStackedWidget, QStyle, QStyleOptionToolButton, QStylePainter, QTabBar,
+    QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from . import commands as cmd_pkg
@@ -97,12 +98,9 @@ class MainWindow(QMainWindow):
         # widgets
         self.viewport = Viewport(self.scene, self.selection, config=self.cfg)
         self.space_tabs = _SpaceTabs()
+        self.space_tabs.setObjectName("spaceTabs")
         self.space_tabs.setExpanding(False)
         self.space_tabs.setDrawBase(False)
-        self.space_tabs.setStyleSheet(
-            "QTabBar::tab { padding: 4px 14px; background: #2b2c30;"
-            " border: 1px solid #1b1c1f; border-bottom: none; }"
-            "QTabBar::tab:selected { background: #4a3f28; color: #f0d9a8; }")
         self._tabs_updating = False
         self.space_tabs.currentChanged.connect(self._space_tab_changed)
         self.space_tabs.setContextMenuPolicy(
@@ -133,6 +131,7 @@ class MainWindow(QMainWindow):
         # would mean every tab carrying its own opinion of where the
         # panels go, and moving one would move it back on the next switch.
         self.viewport_area = QMainWindow()
+        self.viewport_area.setObjectName("viewportArea")
         self.viewport_area.setDockNestingEnabled(True)
         self.viewport_area.setWindowFlags(Qt.WindowType.Widget)
         self.setDockNestingEnabled(True)
@@ -174,6 +173,7 @@ class MainWindow(QMainWindow):
             panes_source=lambda: [
                 (vp.view_key, self._viewport_title(vp))
                 for vp in self.all_viewports() if vp.space == "model"])
+        self.properties.view_card.apply_appearance(theme.appearance(self.cfg))
         self.properties.modelTextChanged.connect(
             self._model_text_changed_from_properties)
         self.properties.textTypographyChanged.connect(
@@ -352,7 +352,10 @@ class MainWindow(QMainWindow):
     def _set_active_viewport(self, vp):
         if vp is self._active_vp:
             return
+        previous = self._active_vp
         self._active_vp = vp
+        self._update_viewport_dock_title(previous)
+        self._update_viewport_dock_title(vp)
         self.ctx.viewport = vp                   # commands act on this pane
         self.properties.refresh()                # and so does the panel
         capsule = getattr(self, "capsule", None)
@@ -375,15 +378,12 @@ class MainWindow(QMainWindow):
         if closable:
             feats |= QDockWidget.DockWidgetFeature.DockWidgetClosable
         dock.setFeatures(feats)
-        # The title is the pane's menu: what it is showing, and the way to
-        # change it. A custom title bar takes Qt's own close button with it,
-        # so the bar puts one back when the dock is closable.
-        dock.setTitleBarWidget(_ViewportTitleBar(self, vp, dock, closable))
         from PySide6.QtWidgets import QSizePolicy
         vp.setSizePolicy(QSizePolicy.Policy.Expanding,   # claim the leftover
                          QSizePolicy.Policy.Expanding)   # space, not the panels
         vp.setMinimumSize(200, 150)   # a hint-less GL widget collapses to 0px
         dock.setWidget(vp)
+        dock.setTitleBarWidget(_ViewportTitleBar(self, vp, dock))
         return dock
 
     def _balance_docks(self):
@@ -572,7 +572,7 @@ class MainWindow(QMainWindow):
         """Reveal the conversation without changing the input destination."""
         return self.command_workspace.show_assistant()
 
-    def _viewport_title(self, vp) -> str:
+    def _viewport_title(self, vp, *, lens: bool = True) -> str:
         """What a pane is showing, in the order you would say it: the view,
         then how it is drawn, its lens and whether it is in stereo, then
         whether a clipping plane cuts it. A layout says which sheet instead
@@ -588,7 +588,7 @@ class MainWindow(QMainWindow):
                        None)
             place = lay.name if lay else "Layout"
         from .ui.view_card import pane_summary
-        title = f"{place} · {pane_summary(vp)}"
+        title = f"{place} · {pane_summary(vp, lens=lens)}"
         return f"{title} · Cut" if vp.is_cut() else title
 
     def _refresh_viewport_titles(self):
@@ -671,12 +671,22 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         self._action(menu, "Zoom Extents", None, vp.zoom_extents)
         menu.addSeparator()
-        self._action(menu, "Maximize Viewport", None,
+        label = ("Restore Viewports" if self.maximized_viewport is vp
+                 else "Maximize Viewport")
+        self._action(menu, label, None,
                      lambda: self.toggle_maximized_viewport(vp))
         self._action(menu, "Four Viewports", None,
                      lambda: self.run_command("4view"))
         self._action(menu, "Single Viewport", None,
                      lambda: self.run_command("1view"))
+        dock = vp.parentWidget()
+        if isinstance(dock, QDockWidget):
+            menu.addSeparator()
+            label = "Dock Viewport" if dock.isFloating() else "Float Viewport"
+            self._action(menu, label, None,
+                         lambda: dock.setFloating(not dock.isFloating()))
+            if dock.features() & QDockWidget.DockWidgetFeature.DockWidgetClosable:
+                self._action(menu, "Close Viewport", None, dock.close)
         return menu
 
     def _toggle_stereo(self, vp):
@@ -1048,6 +1058,43 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ UI assembly
 
+    def _build_appearance_menu(self, view_menu):
+        from .ui.workspace_icons import workspace_icon
+
+        view_menu.addAction("Appearance…", lambda: self._show_settings("Appearance"))
+        button = QToolButton(self.menuBar())
+        button.setObjectName("appearanceButton")
+        button.setText("Appearance")
+        button.setIcon(workspace_icon("settings"))
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        button.clicked.connect(lambda: self._show_settings("Appearance"))
+        self.menuBar().setCornerWidget(button, Qt.Corner.TopRightCorner)
+
+    def _set_theme(self, key):
+        self.cfg.set("display", "theme", key)
+        theme.apply_appearance(QApplication.instance(), self.cfg)
+        self.command_workspace.apply_appearance()
+        self.properties.view_card.apply_appearance(theme.appearance(self.cfg))
+        self.capsule.apply_appearance()
+        self._repaint_panes()
+
+    def _set_interface_style(self, key):
+        """Change tool placement and the command shelf for the current model."""
+        from .ui.tool_palette import ToolPalette
+
+        vertical = key == "vertical"
+        if vertical:
+            self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, self._tools_toolbar)
+            self._tools_toolbar.findChild(ToolPalette).set_columns(2)
+        self._tools_toolbar.setVisible(vertical)
+        self.capsule.set_edge("bottom")
+        self.capsule.set_mode("minimised" if vertical else "open")
+        self.command_workspace.set_prompt_minimized(key != "classic")
+        if key == "classic":
+            self.command_workspace.set_collapsed(False)
+        self.cfg.set("window", "interface_style", key)
+        self._repaint_panes()
+
     def _build_toolbar(self):
         from .ui.tool_palette import tool_strip
         bar = QToolBar("Tools")
@@ -1172,6 +1219,7 @@ class MainWindow(QMainWindow):
         tools_toolbar_action = self._tools_toolbar.toggleViewAction()
         tools_toolbar_action.setText("Tools Toolbar")
         m_view.addAction(tools_toolbar_action)
+        self._build_appearance_menu(m_view)
         # Built before the capsule itself, which needs the command engine;
         # the capsule puts its choices in it once it is made.
         self._capsule_menu = m_view.addMenu("Capsule")
@@ -1521,6 +1569,7 @@ class MainWindow(QMainWindow):
         self.command_line.set_options(self.processor.option_chips())
         self.command_line.set_keywords(self.processor.keyword_chips(),
                                        self.processor.keyword_default())
+        self.command_workspace.set_prompt_busy(busy)
         # every pane, because a ghost is set on every pane: clearing one of
         # them leaves a preview on the others that no command owns any more
         ghost = self._standing_ghost()
@@ -2161,6 +2210,7 @@ class MainWindow(QMainWindow):
             # Text was copied last, from anywhere: it goes where you type,
             # as right-click Paste in the command line puts it, and as
             # Rhino's Paste does with text (#37).
+            self.command_workspace.set_prompt_minimized(False)
             if self.command_workspace.mode == "ai":
                 field = self.command_workspace.assistant.input
             else:
@@ -2844,6 +2894,7 @@ class MainWindow(QMainWindow):
         hl.addWidget(self.space_tabs)
 
         add = QToolButton()
+        add.setObjectName("addSpaceTab")
         # the strip is built after the first refresh, so it starts itself
         add.setText("+" if self.scene.layouts else "+  New layout")
         add.setToolTip("New layout: a paper sheet to draft views on")
@@ -2853,11 +2904,6 @@ class MainWindow(QMainWindow):
         # depended on which half of a 30-pixel button you hit, and the one
         # question worth asking went unasked.
         add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        add.setStyleSheet(
-            "QToolButton { padding: 1px 8px; background: #212226;"
-            " border: 1px solid #1b1c1f; color: #b9b9bd; font-size: 14px; }"
-            "QToolButton:hover { background: #2f3035; color: #e8e8ea; }"
-            "QToolButton::menu-indicator { width: 9px; }")
         menu = QMenu(add)
         for size in ("A4", "A3", "A2", "A1", "Letter", "Tabloid"):
             menu.addAction(f"New layout — {size}",
@@ -3164,9 +3210,9 @@ class MainWindow(QMainWindow):
     def _toggle_console(self):
         self.command_workspace.toggle_script()
 
-    def _show_settings(self):
+    def _show_settings(self, page=None):
         from .ui.settings_dialog import SettingsDialog
-        SettingsDialog(self).exec()
+        SettingsDialog(self, page=page).exec()
 
     def apply_user_aliases(self):
         from .commands import base as cmd_base
@@ -3400,6 +3446,7 @@ class MainWindow(QMainWindow):
                 return
             if text and text.isprintable() and not ev.modifiers() & (
                     Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
+                self.command_workspace.set_prompt_minimized(False)
                 field.setFocus()
                 if field.isEnabled():
                     field.insertPlainText(text)
@@ -3411,6 +3458,7 @@ class MainWindow(QMainWindow):
                     | Qt.KeyboardModifier.AltModifier
                     | Qt.KeyboardModifier.MetaModifier)
                 and not self.command_line.input.hasFocus()):
+            self.command_workspace.set_prompt_minimized(False)
             self.command_line.focus()
             self.command_line.input.insert(text)
             self._live_preview(self.command_line.input.text(), use_cursor=True)
@@ -3459,57 +3507,70 @@ class _EmptyTitleBar(QWidget):
         self.setFixedHeight(0)
 
 
+class _ViewportMenuButton(QToolButton):
+    def paintEvent(self, event):
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        caret = "  ▾"
+        metrics = self.fontMetrics()
+        room = self.width() - 24 - metrics.horizontalAdvance(caret)
+        option.text = metrics.elidedText(self.text(), Qt.TextElideMode.ElideRight,
+                                        max(0, room)) + caret
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
+
+
 class _ViewportTitleBar(QWidget):
-    """A viewport's title, which is also its menu.
+    """Keep the viewport menu over the canvas, with a drag area when floating."""
 
-    Four viewports and a display-mode menu had both shipped when GitHub #5
-    asked for them, which says where they were: down the View menu, acting
-    on whichever pane was last clicked. Here the title names what this pane
-    is showing and clicking it changes this pane.
-    """
-
-    def __init__(self, win, vp, dock, closable: bool):
+    def __init__(self, win, vp, dock):
         super().__init__()
-        from PySide6.QtWidgets import QHBoxLayout, QToolButton
         self._win = win
         self._vp = vp
-        row = QHBoxLayout(self)
-        row.setContentsMargins(4, 1, 4, 1)
-        row.setSpacing(2)
-
-        self.button = QToolButton(self)
-        self.button.setAutoRaise(True)
+        self._dock = dock
+        self.button = _ViewportMenuButton(dock)
+        self.button.setObjectName("viewportMenu")
         self.button.setPopupMode(
             QToolButton.ToolButtonPopupMode.InstantPopup)
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.button.setToolTip("View, display mode and layout for this pane")
-        # Qt's own menu indicator lands as a speck on the text baseline; a
-        # caret in the label reads as something to click.
-        self.button.setStyleSheet(
-            "QToolButton::menu-indicator { image: none; width: 0 }"
-            "QToolButton { padding: 1px 6px; border-radius: 4px }")
-        # Built on the way open, so the checkmarks are current rather than
-        # whatever was true when the dock was made.
-        self._menu = QMenu(self)
+        self._menu = QMenu(self.button)
         self._menu.aboutToShow.connect(self._rebuild)
         self.button.setMenu(self._menu)
-        row.addWidget(self.button)
-        # The stretch is the drag handle: a bare QWidget ignores a press, so
-        # it reaches the dock underneath and the pane still tears off.
-        row.addStretch(1)
-
-        if closable:
-            close = QToolButton(self)
-            close.setAutoRaise(True)
-            close.setText("✕")
-            close.setToolTip("Close this viewport")
-            close.clicked.connect(dock.close)
-            row.addWidget(close)
+        self.button.show()
 
         vp.viewChanged.connect(lambda _name: self.refresh())
         vp.displayModeChanged.connect(self.refresh)
         vp.viewSettingsChanged.connect(self.refresh)
+        dock.installEventFilter(self)
+        self.button.installEventFilter(self)
+        dock.topLevelChanged.connect(self._floating_changed)
+        self._floating_changed(dock.isFloating())
         self.refresh()
+
+    def _floating_changed(self, floating):
+        self.setFixedHeight(self.button.sizeHint().height() + 12 if floating else 0)
+        self._place_button()
+
+    def eventFilter(self, obj, event):
+        if obj is self._dock and event.type() in (
+                QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.LayoutRequest):
+            self._place_button()
+        if obj is self.button and event.type() in (
+                QEvent.Type.StyleChange, QEvent.Type.FontChange):
+            self._floating_changed(self._dock.isFloating())
+        return False
+
+    def _place_button(self):
+        width = self._dock.width()
+        margin = 6 if self._dock.isFloating() else 9
+        # Leave some grab space on the floating title even for a long label.
+        limit = max(40, width - 2 * margin - (46 if self._dock.isFloating() else 0))
+        size = self.button.sizeHint()
+        caret_space = self.button.fontMetrics().horizontalAdvance("  ▾")
+        button_width = min(size.width() + caret_space, limit)
+        self.button.setGeometry(width - margin - button_width, margin,
+                                button_width, size.height())
+        self.button.raise_()
 
     def mouseDoubleClickEvent(self, ev):
         """Rhino maximises a pane on a double-click of its title, and a
@@ -3523,7 +3584,16 @@ class _ViewportTitleBar(QWidget):
         self._win._viewport_menu(self._vp, into=self._menu)
 
     def refresh(self):
-        self.button.setText(self._win._viewport_title(self._vp) + "  ▾")
+        title = self._win._viewport_title(self._vp)
+        self.button.setText(self._win._viewport_title(self._vp, lens=False))
+        self.button.setAccessibleName(title)
+        self.button.setToolTip(f"{title} · Viewport settings")
+        active = self._win._active_vp is self._vp
+        if self.button.property("active") != active:
+            self.button.setProperty("active", active)
+            self.button.style().unpolish(self.button)
+            self.button.style().polish(self.button)
+        self._place_button()
 
 
 def _selftest() -> int:
@@ -3668,7 +3738,8 @@ def run_app(app, splash=None):
     # GNOME matches windows to the launcher (icon, grouping, pinning)
     # by this name — must equal the installed serpentine3d.desktop
     app.setDesktopFileName("serpentine3d")
-    app.setStyleSheet(theme.QSS)
+    from .utils.config import Config
+    theme.apply_appearance(app, Config())
 
     # The saved interface font, on before any window is built.
     theme.apply_saved_interface_font(app)
