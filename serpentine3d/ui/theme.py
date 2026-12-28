@@ -362,19 +362,32 @@ QMainWindow#viewportArea::separator {
     width: 5px;
     height: 5px;
 }
-QToolButton#viewportMenu, QToolButton#appearanceButton {
+QToolButton#appearanceButton {
     background: #232427;
     border: 1px solid #45464d;
     border-radius: 6px;
     padding: 3px 9px;
     font-weight: 600;
 }
-QToolButton#viewportMenu[active="true"] { border-color: #8a6a2f; }
-QToolButton#viewportMenu:hover, QToolButton#appearanceButton:hover {
+QToolButton#appearanceButton:hover {
     background: #3a3b41;
     border-color: #d9a441;
 }
-QToolButton#viewportMenu::menu-indicator { image: none; width: 0; }
+QWidget#viewportControls {
+    background: rgba(25, 29, 34, 178);
+    border: 1px solid rgba(220, 227, 236, 40);
+    border-radius: 6px;
+}
+QWidget#viewportControls[active="true"] { border-color: #8a6a2f; }
+QToolButton#viewportMenu, QToolButton#viewportOptions {
+    background: transparent;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+}
+QToolButton#viewportMenu:hover, QToolButton#viewportOptions:hover {
+    background: #3a3b41;
+}
+QToolButton#viewportOptions::menu-indicator { image: none; width: 0; }
 QLabel#appearanceHeading { font-size: 16px; font-weight: 600; }
 QToolButton#appearanceCard {
     background: #232427;
