@@ -8,13 +8,13 @@ import signal
 import sys
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QProcess, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QProcess, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDockWidget, QFileDialog, QInputDialog, QMainWindow,
     QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QProgressDialog,
     QStackedWidget, QStyle, QStyleOptionToolButton, QStylePainter, QTabBar,
-    QTextEdit, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
 from . import commands as cmd_pkg
@@ -82,10 +82,7 @@ class MainWindow(QMainWindow):
         self.updateAvailable.connect(self._on_update_available)
         from .utils.config import Config
         self.cfg = Config()
-        # No window saved yet: nobody has closed Serpentine3D here before.
-        # A first launch starts tools from the capsule, open, rather than
-        # the strip; anyone coming from an earlier version keeps what they
-        # had (see _build_toolbar and the capsule's mode).
+        # A saved window state distinguishes a returning workspace.
         self.first_launch = not self.cfg.get("window", "state", default="")
         self.scene = Scene()
         from .utils.units import UNITS
@@ -237,9 +234,13 @@ class MainWindow(QMainWindow):
         # window nobody will see — and every pane moves again the moment they
         # arrive. The toolbar is also in the saved state by name, and
         # restoreState can only put back a toolbar that already exists.
-        self._build_toolbar()
         self._build_menus()
         self._restore_window()              # last session's layout, if any
+        self._side_panels_hidden = [dock for dock in self._panel_docks
+                                    if not dock.isHidden()]
+        for dock in self._panel_docks:
+            dock.titleBarWidget().set_collapsed(bool(self.cfg.get(
+                "window", "collapsed_panels", dock.objectName(), default=False)))
 
         # command engine
         self.ctx = CommandContext(self.scene, self.selection, self.history,
@@ -570,6 +571,7 @@ class MainWindow(QMainWindow):
 
     def show_ai_panel(self):
         """Reveal the conversation without changing the input destination."""
+        self._cmd_dock.show()
         return self.command_workspace.show_assistant()
 
     def _viewport_title(self, vp, *, lens: bool = True) -> str:
@@ -1075,7 +1077,52 @@ class MainWindow(QMainWindow):
         button.setIcon(workspace_icon("settings"))
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.clicked.connect(lambda: self._show_settings("Appearance"))
-        self.menuBar().setCornerWidget(button, Qt.Corner.TopRightCorner)
+        from PySide6.QtWidgets import QHBoxLayout
+        corner = QWidget(self.menuBar())
+        row = QHBoxLayout(corner)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        row.addWidget(button)
+        panels = QToolButton(corner)
+        panels.setObjectName("panelsButton")
+        panels.setText("Panels")
+        panels.setIcon(workspace_icon("panels"))
+        panels.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        panels.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(panels)
+
+        def toggle(label, change):
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.toggled.connect(change)
+            return action
+
+        side = toggle("Right sidebar", self._show_side_panels)
+        tools = toggle("Floating toolbar", lambda show: self.capsule.set_visible(show))
+        bottom = toggle("Bottom workspace", self._cmd_dock.setVisible)
+
+        def refresh():
+            for action, current in (
+                    (side, any(not d.isHidden() for d in self._panel_docks)),
+                    (tools, self.capsule.shown),
+                    (bottom, not self._cmd_dock.isHidden())):
+                with QSignalBlocker(action):
+                    action.setChecked(current)
+
+        menu.aboutToShow.connect(refresh)
+        panels.setMenu(menu)
+        row.addWidget(panels)
+        self.menuBar().setCornerWidget(corner, Qt.Corner.TopRightCorner)
+
+    def _show_side_panels(self, shown):
+        if shown:
+            for dock in self._side_panels_hidden or self._panel_docks:
+                dock.show()
+        else:
+            self._side_panels_hidden = [dock for dock in self._panel_docks
+                                        if not dock.isHidden()]
+            for dock in self._side_panels_hidden:
+                dock.hide()
 
     def _set_theme(self, key):
         self.cfg.set("display", "theme", key)
@@ -1087,61 +1134,15 @@ class MainWindow(QMainWindow):
 
     def _set_interface_style(self, key):
         """Change tool placement and the command shelf for the current model."""
-        from .ui.tool_palette import ToolPalette
-
         vertical = key == "vertical"
-        if vertical:
-            self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, self._tools_toolbar)
-            self._tools_toolbar.findChild(ToolPalette).set_columns(2)
-        self._tools_toolbar.setVisible(vertical)
-        self.capsule.set_edge("bottom")
-        self.capsule.set_mode("minimised" if vertical else "open")
+        self.capsule.set_position("left" if vertical else "bottom", 0.5)
+        self.capsule.set_density("expanded" if vertical else "compact")
+        self.capsule.set_mode("open")
         self.command_workspace.set_prompt_minimized(key != "classic")
         if key == "classic":
             self.command_workspace.set_collapsed(False)
         self.cfg.set("window", "interface_style", key)
         self._repaint_panes()
-
-    def _build_toolbar(self):
-        from .ui.tool_palette import tool_strip
-        bar = QToolBar("Tools")
-        bar.setObjectName("toolPalette")
-        bar.setOrientation(Qt.Orientation.Vertical)
-        bar.setMovable(False)
-        groups = [
-            [("Line", "line"), ("Polyline", "polyline"), ("Curve", "curve"),
-             ("Circle", "circle"), ("Arc", "arc"), ("Rectangle", "rectangle"),
-             ("Polygon", "polygon")],
-            [("Extrude", "extrude"), ("Revolve", "revolve"),
-             ("Loft", "loft"), ("Planar surface", "planarsrf"),
-             ("Sweep 1 rail", "sweep1"), ("Sweep 2 rails", "sweep2")],
-            [("Box", "box"), ("Sphere", "sphere"), ("Cylinder", "cylinder"),
-             ("Torus", "torus")],
-            [("Move", "move"), ("Copy", "copy"), ("Rotate", "rotate"),
-             ("Scale", "scale"), ("Mirror", "mirror")],
-            [("Boolean union", "booleanunion"),
-             ("Boolean difference", "booleandifference"),
-             ("Boolean intersection", "booleanintersection")],
-            [("Trim", "trim"), ("Split", "split"), ("Offset", "offset"),
-             ("Fillet", "fillet"), ("Chamfer", "chamfer")],
-            [("Join", "join"), ("Explode", "explode"),
-             ("Control points", "pointson"), ("Delete", "delete")],
-        ]
-        # One widget rather than thirty-two actions: a toolbar hides the
-        # actions it has no room for behind a chevron, where the palette
-        # sizes the tools to the height it has and keeps them all in sight.
-        cols = int(self.cfg.get("window", "toolbar_columns", default=1) or 1)
-        strip = tool_strip(groups, self.run_command, bar, columns=cols)
-        bar.addWidget(strip)
-        pal = strip.widget()
-        if pal is not None:
-            pal.columnsChanged.connect(lambda _c: self._repaint_panes())
-        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, bar)
-        self._tools_toolbar = bar
-        if self.first_launch:
-            # the capsule is where a first launch starts tools; View › Tools
-            # Toolbar brings the strip, and the saved layout keeps it then
-            bar.hide()
 
     def _build_menus(self):
         mb = self.menuBar()
@@ -1223,13 +1224,9 @@ class MainWindow(QMainWindow):
         m_view.addSeparator()
         self._action(m_view, "AI Assistant", "Ctrl+Shift+A",
                      self.show_ai_panel)
-        tools_toolbar_action = self._tools_toolbar.toggleViewAction()
-        tools_toolbar_action.setText("Tools Toolbar")
-        m_view.addAction(tools_toolbar_action)
         self._build_appearance_menu(m_view)
-        # Built before the capsule itself, which needs the command engine;
-        # the capsule puts its choices in it once it is made.
-        self._capsule_menu = m_view.addMenu("Capsule")
+        # The floating toolbar fills this menu after the command engine exists.
+        self._capsule_menu = m_view.addMenu("Toolbar")
         m_view.addSeparator()
         # Four Viewports was two levels down and went unfound (GitHub #5
         # asked for a layout that had shipped), so it sits in View itself.
@@ -2217,6 +2214,7 @@ class MainWindow(QMainWindow):
             # Text was copied last, from anywhere: it goes where you type,
             # as right-click Paste in the command line puts it, and as
             # Rhino's Paste does with text (#37).
+            self._cmd_dock.show()
             self.command_workspace.set_prompt_minimized(False)
             if self.command_workspace.mode == "ai":
                 field = self.command_workspace.assistant.input
@@ -2755,10 +2753,9 @@ class MainWindow(QMainWindow):
 
     def _remember_window(self):
         self.command_workspace.save_settings()
-        from .ui.tool_palette import ToolPalette
-        pal = self._tools_toolbar.findChild(ToolPalette)
-        if pal is not None:
-            self.cfg.set("window", "toolbar_columns", pal.columns())
+        self.cfg.set("window", "collapsed_panels", {
+            dock.objectName(): dock.titleBarWidget().collapsed
+            for dock in self._panel_docks})
         self.cfg.set("window", "geometry",
                      bytes(self.saveGeometry().toBase64()).decode())
         self.cfg.set("window", "state",
@@ -3453,6 +3450,7 @@ class MainWindow(QMainWindow):
                 return
             if text and text.isprintable() and not ev.modifiers() & (
                     Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
+                self._cmd_dock.show()
                 self.command_workspace.set_prompt_minimized(False)
                 field.setFocus()
                 if field.isEnabled():
@@ -3465,6 +3463,7 @@ class MainWindow(QMainWindow):
                     | Qt.KeyboardModifier.AltModifier
                     | Qt.KeyboardModifier.MetaModifier)
                 and not self.command_line.input.hasFocus()):
+            self._cmd_dock.show()
             self.command_workspace.set_prompt_minimized(False)
             self.command_line.focus()
             self.command_line.input.insert(text)

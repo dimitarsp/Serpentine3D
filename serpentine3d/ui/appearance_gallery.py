@@ -2,8 +2,8 @@
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QGridLayout, QLabel, QScrollArea,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFormLayout, QGridLayout,
+                               QLabel, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
 
@@ -65,9 +65,34 @@ class AppearanceGallery(QScrollArea):
         style = window.cfg.get("window", "interface_style", default="classic")
         self.layout_cards = self._cards(
             "Interface style", [(key, label, look, key) for key, label in _LAYOUTS],
-            style, lambda key: window._set_interface_style(key))
+            style, self._select_layout)
+        from .capsule import DENSITIES, EDGES
+        form = QFormLayout()
+        self.toolbar_position = self._toolbar_choice(
+            EDGES, "edge", "bottom", lambda key: window.capsule.set_edge(key))
+        self.toolbar_density = self._toolbar_choice(
+            DENSITIES, "density", "compact", lambda key: window.capsule.set_density(key))
+        form.addRow("Toolbar position", self.toolbar_position)
+        form.addRow("Toolbar density", self.toolbar_density)
+        self.content.addLayout(form)
         self.content.addStretch(1)
         self.setWidget(body)
+
+    def _toolbar_choice(self, options, setting, default, apply):
+        combo = QComboBox()
+        for key, label in options:
+            combo.addItem(label, key)
+        combo.setCurrentIndex(max(0, combo.findData(
+            self.window.cfg.get("capsule", setting, default=default))))
+        combo.activated.connect(lambda _: apply(combo.currentData()))
+        return combo
+
+    def _select_layout(self, key):
+        self.window._set_interface_style(key)
+        self.toolbar_position.setCurrentIndex(
+            self.toolbar_position.findData(self.window.capsule.edge))
+        self.toolbar_density.setCurrentIndex(
+            self.toolbar_density.findData(self.window.capsule.density))
 
     def _cards(self, heading, entries, current, choose):
         label = QLabel(heading)

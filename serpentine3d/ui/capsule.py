@@ -69,6 +69,7 @@ EDGES = (("bottom", "Bottom"),
          ("left", "Left"),
          ("right", "Right"),
          ("top", "Top"))
+DENSITIES = (("compact", "Compact"), ("expanded", "Expanded"))
 
 
 def nearest_edge(width, height, x, y) -> str:
@@ -303,8 +304,11 @@ class CapsuleWidget(QWidget):
             at = (self.parentWidget().mapFromGlobal(
                 event.globalPosition().toPoint()) - frame.topLeft())
             self.unsetCursor()
-            self.capsule.set_edge(nearest_edge(frame.width(), frame.height(),
-                                               at.x(), at.y()))
+            edge = nearest_edge(frame.width(), frame.height(), at.x(), at.y())
+            offset = (at.y() / max(1, frame.height()) if edge in ("left", "right")
+                      else at.x() / max(1, frame.width()))
+            self._dragging = False
+            self.capsule.set_position(edge, offset)
         elif self._press is not None:
             self.capsule.peek()          # a click on the sliver opens it
         self._press = None
@@ -333,15 +337,19 @@ class Capsule(QObject):
         self.window = window
         self.mode = window.cfg.get("capsule", "mode")
         if self.mode not in dict(MODES):
-            # open on a first launch, where the strip is hidden and this is
-            # where tools start; minimised for anyone coming from an
-            # earlier version, beside the strip they know. Kept from then,
-            # since the next launch is no longer a first one.
-            self.mode = "open" if window.first_launch else "minimised"
+            self.mode = "open"
             window.cfg.set("capsule", "mode", self.mode)
         self.edge = window.cfg.get("capsule", "edge", default="bottom")
         if self.edge not in dict(EDGES):
             self.edge = "bottom"
+        offset = window.cfg.get("capsule", "offset", default=0.5)
+        self.offset = float(offset) if isinstance(offset, (float, int)) else 0.5
+        self.density = window.cfg.get("capsule", "density", default="compact")
+        if self.density not in dict(DENSITIES):
+            self.density = "compact"
+        self._last_mode = window.cfg.get("capsule", "last_visible_mode", default="open")
+        if self._last_mode not in dict(MODES) or self._last_mode == "off":
+            self._last_mode = "open"
         self._widget: CapsuleWidget | None = None
         self._panes: list = []       # every pane it listens to
         self._key = None
@@ -401,6 +409,15 @@ class Capsule(QObject):
                 lambda _=False, e=edge: self.set_edge(e))
             group.addAction(action)
             self.edge_actions.append(action)
+        group = QActionGroup(self)
+        self.density_actions = []
+        for density, label in DENSITIES:
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.setChecked(density == self.density)
+            action.triggered.connect(lambda _, value=density: self.set_density(value))
+            group.addAction(action)
+            self.density_actions.append(action)
 
         window.selection.add_listener(self.refresh)
         window.processor.add_listener(self.refresh)
@@ -463,6 +480,9 @@ class Capsule(QObject):
 
     def set_mode(self, mode: str):
         """One of `MODES`, kept for next time."""
+        if mode == "off" and self.shown:
+            self._last_mode = self.mode
+            self.window.cfg.set("capsule", "last_visible_mode", self._last_mode)
         self.mode = mode
         self.window.cfg.set("capsule", "mode", mode)
         for action, (each, _label) in zip(self.mode_actions, MODES):
@@ -471,6 +491,17 @@ class Capsule(QObject):
         self._tuck_later.stop()
         self.refresh_now()
         self._animate_openness(self._rest(), OPEN_MS)
+
+    def set_visible(self, visible):
+        if visible != self.shown:
+            self.set_mode(self._last_mode if visible else "off")
+
+    def set_density(self, density):
+        self.density = density
+        self.window.cfg.set("capsule", "density", density)
+        for action, (value, _) in zip(self.density_actions, DENSITIES):
+            action.setChecked(value == density)
+        self.refresh_now()
 
     def peek(self):
         """Open the minimised capsule until the mouse leaves it, or, with
@@ -505,7 +536,12 @@ class Capsule(QObject):
         return self.edge in ("left", "right")
 
     def set_edge(self, edge: str):
-        """One of `EDGES`, kept for next time."""
+        self.set_position(edge, 0.5)
+
+    def set_position(self, edge: str, offset: float):
+        """Dock to an edge at a fraction of its length."""
+        self.offset = min(1.0, max(0.0, offset))
+        self.window.cfg.set("capsule", "offset", self.offset)
         for action, (each, _label) in zip(self.edge_actions, EDGES):
             action.setChecked(each == edge)
         if edge == self.edge:
@@ -525,6 +561,7 @@ class Capsule(QObject):
         Position submenu."""
         menu.addActions(self.mode_actions)
         menu.addSeparator()
+        menu.addMenu("Tool density").addActions(self.density_actions)
         where = menu.addMenu("Position")
         where.addActions(self.edge_actions)
         return where
@@ -665,7 +702,7 @@ class Capsule(QObject):
         view = cm.running_from(self.window.processor)
         held = None if view is not None else cm.held_from(
             self.window.selection)
-        key = (view, held, self.edge, self._room())
+        key = (view, held, self.edge, self._room(), self.density)
         if key == self._key:
             return
         self._key = key
@@ -720,7 +757,11 @@ class Capsule(QObject):
         return rule
 
     def _held_row(self, held: cm.Held) -> QWidget:
-        verbs = cm.verbs_for(held)
+        available = cm.verbs_for(held)
+        if held.kind == "nothing" and self.density == "expanded":
+            available += [maker for maker in cm.all_makers()
+                          if maker not in available and command_icon(maker.command)]
+        verbs = available
         room = self._room()
         while True:
             row, layout = self._new_row()
@@ -731,11 +772,17 @@ class Capsule(QObject):
             row.deleteLater()
             verbs = verbs[:-1]
         # what did not fit leads the ⋯ list
-        self._overflow = [v for v in cm.verbs_for(held) if v not in verbs]
+        self._overflow = [v for v in available if v not in verbs]
         self._held = held
         return row
 
     def _fill_held(self, layout, held, verbs):
+        grip = QLabel("⠿")
+        grip.setObjectName("toolbarGrip")
+        grip.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        grip.setFixedSize(QSize(24, 14) if self.upright else QSize(14, 24))
+        grip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._small(layout, grip)
         # every tool: the Library, opening on what can take what you hold
         plus = self._button("capsulePlus", "+",
                             "Every tool, in the Library (Ctrl+Shift+P)")
@@ -819,7 +866,7 @@ class Capsule(QObject):
         if view.field:
             placeholder = view.placeholder or (
                 "click, or type" if view.field == "point" else "type")
-            self._field = _Field(placeholder, self.window.command_line.focus,
+            self._field = _Field(placeholder, self._focus_field,
                                  view.remembered)
             layout.addWidget(self._field)
         for name, value in view.options:
@@ -879,7 +926,7 @@ class Capsule(QObject):
         if view.field:
             placeholder = view.placeholder or (
                 "click, or type" if view.field == "point" else "type")
-            self._field = _Field(placeholder, self.window.command_line.focus,
+            self._field = _Field(placeholder, self._focus_field,
                                  view.remembered)
             self._field.setFixedWidth(SIDE)
             layout.addWidget(self._field)
@@ -953,11 +1000,9 @@ class Capsule(QObject):
         return menu
 
     def _context_menu(self) -> QMenu:
-        """Right-click: how present it is, where, and the tool strip."""
+        """Right-click toolbar position, density and visibility."""
         menu = QMenu(self.widget)
         self.fill_menu(menu)
-        menu.addSeparator()
-        menu.addAction(self.window._tools_toolbar.toggleViewAction())
         return menu
 
     def _library_entry(self, menu, section=None):
@@ -986,6 +1031,10 @@ class Capsule(QObject):
 
     def _run(self, command: str):
         self.window.command_line.run_command(command)
+        self.window.command_line.focus()
+
+    def _focus_field(self):
+        self.window._cmd_dock.show()
         self.window.command_line.focus()
 
     def _enter(self):
@@ -1034,7 +1083,7 @@ class Capsule(QObject):
 
     def _place(self):
         widget = self.widget
-        if widget is None:
+        if widget is None or widget._dragging:
             return
         frame = self.frame()
         t = self.openness
@@ -1053,8 +1102,8 @@ class Capsule(QObject):
             # a sliver is a small thing to hit; the click lands round it
             w, h = max(w, hit.width()), max(h, hit.height())
         # the pill's middle: halfway along its edge, GAP in from it
-        cx = frame.x() + frame.width() / 2
-        cy = frame.y() + frame.height() / 2
+        cx = frame.x() + w / 2 + max(0, frame.width() - w) * self.offset
+        cy = frame.y() + h / 2 + max(0, frame.height() - h) * self.offset
         if self.edge == "top":
             cy = frame.y() + GAP + pill_h / 2
         elif self.edge == "left":
@@ -1066,11 +1115,11 @@ class Capsule(QObject):
         widget.setGeometry(round(cx - w / 2), round(cy - h / 2), w, h)
         self.pill = QRectF((w - pill_w) / 2, (h - pill_h) / 2, pill_w, pill_h)
         if tucked and t < 0.75:
-            widget.setToolTip("Click to open the capsule. Right-click for "
+            widget.setToolTip("Click to open the toolbar. Right-click for "
                               "how it shows.")
             widget.setCursor(Qt.CursorShape.PointingHandCursor)
         else:
-            widget.setToolTip("")
+            widget.setToolTip("Drag the grip to move the toolbar. Right-click for options.")
             widget.unsetCursor()
         row = widget.row
         if row is not None:

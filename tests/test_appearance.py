@@ -3,7 +3,6 @@ from PySide6.QtTest import QTest
 
 from serpentine3d.app import MainWindow
 from serpentine3d.ui import theme
-from serpentine3d.ui.tool_palette import ToolPalette
 
 
 def _choose(win, submenu, label):
@@ -32,8 +31,8 @@ def test_appearance_changes_live_and_survives_relaunch(_qapp):
         _choose(first, "Interface style", "Vertical")
         assert _qapp.styleSheet() != before
         assert theme.appearance(top.config).label == "Studio"
-        assert first._tools_toolbar.findChild(ToolPalette).columns() == 2
-        assert first._tools_toolbar.isVisibleTo(first)
+        assert first.capsule.edge == "left"
+        assert first.capsule.density == "expanded"
         assert first.viewport is perspective
         assert top.display_mode == "wireframe" and top in first.all_viewports()
         assert not first.command_line.input.isVisibleTo(first)
@@ -47,10 +46,11 @@ def test_appearance_changes_live_and_survives_relaunch(_qapp):
         second.show()
         _qapp.processEvents()
         assert theme.appearance(second.cfg).label == "Studio"
-        assert second._tools_toolbar.isVisibleTo(second)
+        assert second.capsule.edge == "left"
+        assert second.capsule.density == "expanded"
         assert not second.command_line.input.isVisibleTo(second)
         _choose(second, "Interface style", "Web")
-        assert second._tools_toolbar.isHidden() and second.capsule.mode == "open"
+        assert second.capsule.edge == "bottom" and second.capsule.mode == "open"
         assert theme.appearance(second.cfg).label == "Studio"
     finally:
         second.close()
