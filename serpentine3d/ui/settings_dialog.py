@@ -916,6 +916,29 @@ class SettingsDialog(QDialog):
         row6.addStretch(1)
         layout.addLayout(row6)
 
+        for label, key, entries, section, apply in (
+                ("Four-view arrangement", "quad_order",
+                 (("Serpentine (Perspective left)", "serpentine"),
+                  ("Rhino (Top left)", "rhino")),
+                 "window", lambda value: self.window.set_quad_order(value)),
+                ("Maximize from viewport title", "viewport_maximize_click",
+                 (("Double-click", "double"), ("Single-click", "single")),
+                 "display", lambda value: self.cfg.set("display",
+                                                       "viewport_maximize_click", value)),
+        ):
+            row = QHBoxLayout()
+            combo = QComboBox()
+            combo.setAccessibleName(label)
+            for name, value in entries:
+                combo.addItem(name, value)
+            combo.setCurrentIndex(max(0, combo.findData(self.cfg.get(section, key))))
+            combo.activated.connect(lambda _, box=combo, select=apply:
+                                    select(box.currentData()))
+            row.addWidget(QLabel(label))
+            row.addWidget(combo)
+            row.addStretch(1)
+            layout.addLayout(row)
+
         layout.addStretch(1)
         return w
 

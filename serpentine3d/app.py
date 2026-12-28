@@ -901,6 +901,12 @@ class MainWindow(QMainWindow):
                  + [v for v in self.dock_viewports if self._pane_alive(v)])
         return alive or [self.viewport]
 
+    def set_quad_order(self, order):
+        self.cfg.set("window", "quad_order", order)
+        if self.space == "model" and any(d.isVisibleTo(self.viewport_area)
+                                         for d in self.aux_docks):
+            self.set_view_layout("quad")
+
     def set_view_layout(self, mode: str):
         """'single' or 'quad' (Top / Front / Right alongside Perspective).
 
@@ -934,22 +940,20 @@ class MainWindow(QMainWindow):
                 self.aux_docks.append(self._dock_viewport(aux, title))
         if mode == "quad":
             top, front, right = self.aux_docks
-            for dock in (self._primary_dock, top, front, right):
-                # only where it is needed: re-docking or re-showing a pane
-                # that is already in place resets the sizes around it
-                if dock.isFloating():
-                    dock.setFloating(False)   # back into the window it left
-                if not dock.isVisibleTo(self.viewport_area):
-                    dock.show()
-            # Splitting is what takes a pane out of a tab stack, so these run
-            # whether or not the panes were built just now.
+            left, upper_right = self._primary_dock, top
+            if self.cfg.get("window", "quad_order") == "rhino":
+                left, upper_right = upper_right, left
             va = self.viewport_area
-            va.splitDockWidget(self._primary_dock, top,
-                               Qt.Orientation.Horizontal)     # persp | top
-            va.splitDockWidget(self._primary_dock, front,
-                               Qt.Orientation.Vertical)       # persp / front
-            va.splitDockWidget(top, right,
-                               Qt.Orientation.Vertical)       # top   / right
+            for dock in (left, upper_right, front, right):
+                if dock.isFloating():
+                    dock.setFloating(False)
+                va.removeDockWidget(dock)
+            va.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, left)
+            va.splitDockWidget(left, upper_right, Qt.Orientation.Horizontal)
+            va.splitDockWidget(left, front, Qt.Orientation.Vertical)
+            va.splitDockWidget(upper_right, right, Qt.Orientation.Vertical)
+            for dock in (left, upper_right, front, right):
+                dock.show()
             for aux in self.aux_viewports:
                 aux.show()
                 aux.zoom_extents()
@@ -1044,13 +1048,16 @@ class MainWindow(QMainWindow):
         if len(self.aux_docks) != 3:
             return
         top, front, right = self.aux_docks
+        upper_left, upper_right = self._primary_dock, top
+        if self.cfg.get("window", "quad_order") == "rhino":
+            upper_left, upper_right = upper_right, upper_left
         h = Qt.Orientation.Horizontal
         v = Qt.Orientation.Vertical
         va = self.viewport_area
-        va.resizeDocks([self._primary_dock, top], [1000, 1000], h)  # columns
+        va.resizeDocks([upper_left, upper_right], [1000, 1000], h)  # columns
         va.resizeDocks([front, right], [1000, 1000], h)
-        va.resizeDocks([self._primary_dock, front], [1000, 1000], v)  # rows
-        va.resizeDocks([top, right], [1000, 1000], v)
+        va.resizeDocks([upper_left, front], [1000, 1000], v)  # rows
+        va.resizeDocks([upper_right, right], [1000, 1000], v)
         # Asking four panes for 1000 px each in a smaller window squeezes
         # the side panel down to its minimum on the way past, so put it back.
         self._set_panel_width(self._panel_width)
@@ -3508,14 +3515,23 @@ class _EmptyTitleBar(QWidget):
 
 
 class _ViewportMenuButton(QToolButton):
+    doubleClicked = Signal()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setDown(False)
+            self.doubleClicked.emit()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
     def paintEvent(self, event):
         option = QStyleOptionToolButton()
         self.initStyleOption(option)
-        caret = "  ▾"
         metrics = self.fontMetrics()
-        room = self.width() - 24 - metrics.horizontalAdvance(caret)
+        room = self.width() - 14
         option.text = metrics.elidedText(self.text(), Qt.TextElideMode.ElideRight,
-                                        max(0, room)) + caret
+                                        max(0, room))
         painter = QStylePainter(self)
         painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, option)
 
@@ -3528,15 +3544,31 @@ class _ViewportTitleBar(QWidget):
         self._win = win
         self._vp = vp
         self._dock = dock
-        self.button = _ViewportMenuButton(dock)
+        from PySide6.QtWidgets import QHBoxLayout
+        self.controls = QWidget(dock)
+        self.controls.setObjectName("viewportControls")
+        self.controls.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        row = QHBoxLayout(self.controls)
+        row.setContentsMargins(2, 1, 2, 1)
+        row.setSpacing(0)
+        self.button = _ViewportMenuButton(self.controls)
         self.button.setObjectName("viewportMenu")
-        self.button.setPopupMode(
-            QToolButton.ToolButtonPopupMode.InstantPopup)
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._menu = QMenu(self.button)
+        self.button.clicked.connect(lambda: self._maximize("single"))
+        self.button.doubleClicked.connect(lambda: self._maximize("double"))
+        row.addWidget(self.button, 1)
+        self.menu_button = QToolButton(self.controls)
+        self.menu_button.setObjectName("viewportOptions")
+        self.menu_button.setText("▾")
+        self.menu_button.setAccessibleName("Viewport settings")
+        self.menu_button.setToolTip("View, display mode and layout")
+        self.menu_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._menu = QMenu(self.menu_button)
         self._menu.aboutToShow.connect(self._rebuild)
-        self.button.setMenu(self._menu)
-        self.button.show()
+        self.menu_button.setMenu(self._menu)
+        row.addWidget(self.menu_button)
+        self.controls.show()
 
         vp.viewChanged.connect(lambda _name: self.refresh())
         vp.displayModeChanged.connect(self.refresh)
@@ -3548,7 +3580,7 @@ class _ViewportTitleBar(QWidget):
         self.refresh()
 
     def _floating_changed(self, floating):
-        self.setFixedHeight(self.button.sizeHint().height() + 12 if floating else 0)
+        self.setFixedHeight(self.controls.sizeHint().height() + 12 if floating else 0)
         self._place_button()
 
     def eventFilter(self, obj, event):
@@ -3565,19 +3597,22 @@ class _ViewportTitleBar(QWidget):
         margin = 6 if self._dock.isFloating() else 9
         # Leave some grab space on the floating title even for a long label.
         limit = max(40, width - 2 * margin - (46 if self._dock.isFloating() else 0))
-        size = self.button.sizeHint()
-        caret_space = self.button.fontMetrics().horizontalAdvance("  ▾")
-        button_width = min(size.width() + caret_space, limit)
-        self.button.setGeometry(width - margin - button_width, margin,
-                                button_width, size.height())
-        self.button.raise_()
+        size = self.controls.sizeHint()
+        control_width = min(size.width(), limit)
+        self.controls.setGeometry(width - margin - control_width, margin,
+                                  control_width, size.height())
+        self.controls.raise_()
 
     def mouseDoubleClickEvent(self, ev):
         """Rhino maximises a pane on a double-click of its title, and a
         custom title bar is the only reason Qt is not floating the dock
         instead."""
-        self._win.toggle_maximized_viewport(self._vp)
+        self._maximize("double")
         ev.accept()
+
+    def _maximize(self, gesture):
+        if self._win.cfg.get("display", "viewport_maximize_click") == gesture:
+            self._win.toggle_maximized_viewport(self._vp)
 
     def _rebuild(self):
         self._menu.clear()
@@ -3589,10 +3624,10 @@ class _ViewportTitleBar(QWidget):
         self.button.setAccessibleName(title)
         self.button.setToolTip(f"{title} · Viewport settings")
         active = self._win._active_vp is self._vp
-        if self.button.property("active") != active:
-            self.button.setProperty("active", active)
-            self.button.style().unpolish(self.button)
-            self.button.style().polish(self.button)
+        if self.controls.property("active") != active:
+            self.controls.setProperty("active", active)
+            self.controls.style().unpolish(self.controls)
+            self.controls.style().polish(self.controls)
         self._place_button()
 
 

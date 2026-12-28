@@ -134,6 +134,7 @@ DEFAULTS = {
     },
     "display": {
         "theme": "slate",
+        "viewport_maximize_click": "double",
         "grid_extent": 100,
         "grid_major": 10,
         # What a fresh viewport shows: shaded | wireframe | ghosted | zebra
@@ -161,6 +162,7 @@ DEFAULTS = {
         # shipped — which opening in a single view did nothing to help.
         # A default only: anyone who leaves in a single view gets one back.
         "layout": "quad",
+        "quad_order": "serpentine",
         "toolbar_columns": 1,
         "interface_style": "classic",
     },

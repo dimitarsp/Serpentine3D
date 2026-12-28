@@ -86,11 +86,39 @@ def test_each_view_has_a_corner_menu_without_a_docked_header(_qapp):
         _qapp.processEvents()
         for dock in win._viewport_docks():
             title_bar = dock.titleBarWidget()
-            button = title_bar.button
+            button = title_bar.controls
             assert title_bar.maximumHeight() == 0
             assert button.isVisibleTo(dock)
             assert 0 < button.y() < 15
             assert 0 < dock.width() - button.geometry().right() < 15
             assert button.geometry().intersects(dock.widget().geometry())
+    finally:
+        win.close()
+
+
+def test_rhino_quad_order_and_click_preferences(_qapp):
+    win = MainWindow()
+    try:
+        win.setUpdatesEnabled(False)
+        win.show()
+        win.set_quad_order("rhino")
+        _qapp.processEvents()
+        top, front, right = win.aux_docks
+        perspective = win._primary_dock
+        assert top.x() < perspective.x()
+        assert front.x() == top.x()
+        assert right.x() == perspective.x()
+        assert top.y() < front.y()
+
+        title = perspective.titleBarWidget().button
+        title.clicked.emit()
+        assert win.maximized_viewport is None
+        title.doubleClicked.emit()
+        assert win.maximized_viewport is win.viewport
+        win.toggle_maximized_viewport()
+
+        win.cfg.set("display", "viewport_maximize_click", "single")
+        title.clicked.emit()
+        assert win.maximized_viewport is win.viewport
     finally:
         win.close()
