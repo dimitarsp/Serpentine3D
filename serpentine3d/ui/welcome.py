@@ -136,16 +136,11 @@ class WelcomeScreen(QDialog):
         lay.addWidget(b_in)
         lay.addWidget(b_open)
         lay.addStretch(1)
-        strip = getattr(self.win, "_tools_toolbar", None)
-        if strip is not None and strip.isHidden():
-            # a first launch has no tool strip: say where tools are, and
-            # where the strip is for anyone who looks for it
-            hint = QLabel("Tools start from the capsule at the foot of the "
-                          "view; + shows every one. Prefer a toolbar? "
-                          "View › Tools Toolbar.")
-            hint.setObjectName("toolsHint")
-            hint.setWordWrap(True)
-            lay.addWidget(hint)
+        hint = QLabel("Use the floating toolbar to draw. Open the Library "
+                      "with + to see all tools.")
+        hint.setObjectName("toolsHint")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
         return card
 
     def _start_btn(self, title, subtitle, slot, primary=False) -> QPushButton:

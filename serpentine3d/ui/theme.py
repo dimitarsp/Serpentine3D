@@ -362,14 +362,14 @@ QMainWindow#viewportArea::separator {
     width: 5px;
     height: 5px;
 }
-QToolButton#appearanceButton {
+QToolButton#appearanceButton, QToolButton#panelsButton {
     background: #232427;
     border: 1px solid #45464d;
     border-radius: 6px;
     padding: 3px 9px;
     font-weight: 600;
 }
-QToolButton#appearanceButton:hover {
+QToolButton#appearanceButton:hover, QToolButton#panelsButton:hover {
     background: #3a3b41;
     border-color: #d9a441;
 }

@@ -8,7 +8,7 @@ Properties carries the Layers panel's mark.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QHBoxLayout, QLabel, QToolButton, QWidget
 
 
@@ -19,6 +19,7 @@ class DockTitleBar(QWidget):
     def __init__(self, icon, title: str, dock: QDockWidget | None = None):
         super().__init__()
         self._dock = dock
+        self._body_limits = None
         self.setObjectName("dockTitle")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.row = QHBoxLayout(self)
@@ -59,6 +60,7 @@ class DockTitleBar(QWidget):
     def add_widget(self, widget, *args):
         """Put a widget after the name, before the stretch."""
         self.row.insertWidget(self._slot, widget, *args)
+        widget.installEventFilter(self)
         self._slot += 1
 
     def _show_buttons(self, *_args):
@@ -69,13 +71,38 @@ class DockTitleBar(QWidget):
         self.close_btn.setVisible(
             bool(feats & QDockWidget.DockWidgetFeature.DockWidgetClosable))
 
-    def mouseDoubleClickEvent(self, ev):
-        """A double-click on a dock's title floats it, as Qt's own does."""
-        if self._dock is not None and (
-                self._dock.features()
-                & QDockWidget.DockWidgetFeature.DockWidgetFloatable):
-            self._dock.setFloating(not self._dock.isFloating())
-        ev.accept()
+    @property
+    def collapsed(self):
+        return self._body_limits is not None
+
+    def set_collapsed(self, collapsed):
+        body = self._dock.widget() if self._dock is not None else None
+        if body is None or collapsed == self.collapsed:
+            return
+        if collapsed:
+            self._body_limits = (body.minimumHeight(), body.maximumHeight())
+            body.setFixedHeight(0)
+        else:
+            minimum, maximum = self._body_limits
+            self._body_limits = None
+            body.setMaximumHeight(maximum)
+            body.setMinimumHeight(minimum)
+        self.setToolTip("Double-click to expand" if collapsed else
+                        "Double-click to collapse")
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.set_collapsed(not self.collapsed)
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.MouseButtonDblClick
+                and event.button() == Qt.MouseButton.LeftButton):
+            self.set_collapsed(not self.collapsed)
+            return True
+        return super().eventFilter(obj, event)
 
 
 class TabbedTitleBar(DockTitleBar):

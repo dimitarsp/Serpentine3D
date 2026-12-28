@@ -122,9 +122,7 @@ DEFAULTS = {
     # The floating control over the panes: which edge of them it keeps
     # to (bottom | left | right | top), and, once set, how present it is
     # (open | auto, shrinking while the view moves | minimised, a sliver
-    # that opens for a command | off). No default for that: the capsule
-    # picks open on a first launch and minimised for anyone coming from
-    # an earlier version, and keeps it (ui/capsule.py).
+    # that opens for a command | off). Older settings keep their saved mode.
     "capsule": {
         "edge": "bottom",
     },
@@ -163,7 +161,6 @@ DEFAULTS = {
         # A default only: anyone who leaves in a single view gets one back.
         "layout": "quad",
         "quad_order": "serpentine",
-        "toolbar_columns": 1,
         "interface_style": "classic",
     },
 }

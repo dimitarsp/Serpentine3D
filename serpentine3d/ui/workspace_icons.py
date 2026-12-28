@@ -22,6 +22,7 @@ _SHAPES = {
     "send": '<path d="M8 13V3m-4 4 4-4 4 4"/>',
     "plus": '<path d="M8 3v10M3 8h10"/>',
     "settings": '<path d="M2 5h3m4 0h5M2 11h5m4 0h3"/><circle cx="7" cy="5" r="2"/><circle cx="9" cy="11" r="2"/>',
+    "panels": '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M10 3v7m-8 0h12"/>',
     "account": '<circle cx="8" cy="5" r="2.5"/><path d="M2.5 14v-1a5.5 5.5 0 0 1 11 0v1"/>',
     "local": '<rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5 14h6m-3-2.5V14m-3-8 2 1.5L5 9m4 0h2"/>',
     "key": '<circle cx="5" cy="5" r="3"/><path d="m7.2 7.2 6.3 6.3m-3-3 2-2m-4 0 2-2"/>',

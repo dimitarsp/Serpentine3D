@@ -237,7 +237,7 @@ class CommandWorkspace(QWidget):
     def toggle_script(self):
         self.set_pane_visible("script", not self.script_toggle.isChecked())
 
-    def set_pane_visible(self, name, shown):
+    def set_pane_visible(self, name, shown, *, reveal=True):
         self._remember_widths()
         if shown:
             (self._ensure_assistant if name == "assistant"
@@ -248,7 +248,8 @@ class CommandWorkspace(QWidget):
         button.setChecked(shown)
         button.blockSignals(False)
         self._panes[name].setVisible(shown)
-        if shown:
+        if shown and reveal:
+            self.window._cmd_dock.show()
             self.set_prompt_minimized(False)
             self.set_collapsed(False)
         self._restore_widths()
@@ -444,7 +445,8 @@ class CommandWorkspace(QWidget):
         cfg = self.window.cfg
         self.set_order(cfg.get("workspace", "order", default="script-first"))
         for name in ("assistant", "script"):
-            self.set_pane_visible(name, bool(cfg.get("workspace", name, default=False)))
+            self.set_pane_visible(name, bool(cfg.get("workspace", name, default=False)),
+                                  reveal=False)
         widths = cfg.get("workspace", "widths", default={})
         if isinstance(widths, dict):
             self._pane_widths = {key: value for key, value in widths.items()

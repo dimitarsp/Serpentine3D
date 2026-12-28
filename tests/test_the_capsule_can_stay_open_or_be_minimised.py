@@ -52,7 +52,7 @@ def _capsule_menu(window) -> QMenu:
     # Not through QAction.menu(): PySide deletes a submenu when the
     # wrapper that call returns is collected.
     menu = window._capsule_menu
-    assert menu.title() == "Capsule"
+    assert menu.title() == "Toolbar"
     assert menu.menuAction() in _view_menu(window).actions()
     return menu
 
@@ -68,21 +68,12 @@ def _full_height(window):
     return window.capsule._size.height()
 
 
-def test_the_view_menu_offers_four_ways_and_the_strip(windows):
+def test_the_view_menu_offers_toolbar_modes_density_and_position(windows):
     window = windows()
-    actions = [a for a in _capsule_menu(window).actions()
-               if not a.isSeparator()]
-    assert [a.text() for a in actions] == MODES + ["Position"]
-    actions = actions[:4]
-    assert all(a.isCheckable() for a in actions)
-    assert [a.text() for a in actions if a.isChecked()] == ["Always open"]
-    strip, = [a for a in _view_menu(window).actions()
-              if a.text() == "Tools Toolbar"]
-    assert not strip.isChecked() and window._tools_toolbar.isHidden(), (
-        "a first launch starts without the strip, which View brings back")
-    strip.trigger()
-    assert window._tools_toolbar.isVisible()
-    assert window.capsule.widget.isVisible(), "beside the capsule"
+    actions = [a for a in _capsule_menu(window).actions() if not a.isSeparator()]
+    assert [a.text() for a in actions] == MODES + ["Tool density", "Position"]
+    assert all(a.isCheckable() for a in actions[:4])
+    assert [a.text() for a in actions[:4] if a.isChecked()] == ["Always open"]
 
 
 def test_always_open_does_not_shrink_while_the_view_moves(windows):
@@ -267,21 +258,13 @@ def test_off_hides_it_even_while_a_command_runs(windows):
     assert windows().capsule.mode == "off", "the choice is kept"
 
 
-def test_right_click_offers_the_same_choices_and_the_strip(windows):
+def test_right_click_offers_the_same_toolbar_choices(windows):
     window = windows()
     menu = window.capsule._context_menu()
     texts = [a.text() for a in menu.actions() if not a.isSeparator()]
     assert texts[:4] == MODES
-    assert "Tools Toolbar" in texts
+    assert "Tool density" in texts
     assert "Position" in texts
-    strip, = [a for a in menu.actions() if a.text() == "Tools Toolbar"]
-    strip.trigger()
-    QApplication.processEvents()
-    assert window._tools_toolbar.isVisible(), "the strip, from the capsule"
-    strip.trigger()
-    QApplication.processEvents()
-    assert not window._tools_toolbar.isVisible()
-    assert window.capsule.widget.isVisible(), "the capsule is not the strip"
     mode, = [a for a in menu.actions() if a.text() == MINIMISED]
     mode.trigger()
     _settle(window)
