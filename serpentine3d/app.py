@@ -188,7 +188,7 @@ class MainWindow(QMainWindow):
                            self._prop_dock)
 
         self.layers_panel = LayersPanel(self.scene, self.history,
-                                        selection=self.selection)
+                                        selection=self.selection, config=self.cfg)
         # Layers and Sheets share the dock under Properties, a tab each in
         # its title (#38): the set is a list of its own, not the bottom strip.
         self.sheets_panel = SheetsPanel(self.scene, self.history,

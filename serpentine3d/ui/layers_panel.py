@@ -9,22 +9,24 @@ from PySide6.QtCore import (QEvent, QItemSelectionModel, QPointF, QRect,
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QColorDialog, QHBoxLayout,
-    QHeaderView, QMenu, QPushButton, QStyle, QStyledItemDelegate,
-    QStyleOptionViewItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QHeaderView, QLineEdit, QMenu, QPushButton, QStyle, QStyledItemDelegate,
+    QStyleOptionViewItem, QToolButton, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from ..core import clipping
 from ..core import layout as _layout
 from . import icons, theme
 
-# Tree columns: the name, then two switches and the colour. A layer's
-# linetype, widths and hatch are edited in Properties, on rows that say what
-# each number is, so the list keeps only what is used every few minutes.
+# The compact columns stay at the start of the tree. Style columns share
+# the scene values edited in Properties.
 _NAME_COL = 0
 _VISIBLE_COL = 1
 _LOCK_COL = 2
 _COLOR_COL = 3
 _SWITCH_COLS = (_VISIBLE_COL, _LOCK_COL)
+_STYLE_COLUMNS = ("Linetype", "Print weight", "Viewport weight", "Cut line", "Cut hatch")
+_FIRST_STYLE_COL = _COLOR_COL + 1
 
 # set on a lock cell whose layer is locked by a parent rather than by itself
 _INHERITED_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -417,13 +419,14 @@ class LayersPanel(QWidget):
     # put out of sight still cuts (core/clipping.py).
     said = Signal(str)
 
-    def __init__(self, scene, history, parent=None, selection=None):
+    def __init__(self, scene, history, parent=None, selection=None, config=None):
         super().__init__(parent)
         self.scene = scene
         self.history = history
         # what the drawing has selected, for moving it onto a layer from
         # here; a panel built without one simply does not offer that
         self.selection = selection
+        self.config = config
         # the guards the class docstring describes
         self._updating = False        # the panel is writing to the tree itself
         self._in_item_change = False  # Qt is still inside an edited item
@@ -431,11 +434,9 @@ class LayersPanel(QWidget):
         self._collapsed = set()
 
         self.tree = _LayerTree()
-        self.tree.setColumnCount(4)
-        # Named for screen readers; never shown, since every cell says
-        # what it is by its glyph and its tooltip.
-        self.tree.setHeaderLabels(["Layer", "Visible", "Locked", "Colour"])
-        self.tree.setHeaderHidden(True)
+        self.tree.setColumnCount(_FIRST_STYLE_COL + len(_STYLE_COLUMNS))
+        self.tree.setHeaderLabels(["Layer", "Visible", "Locked", "Colour",
+                                   *_STYLE_COLUMNS])
         # a sublayer is drawn under its parent, so the branch needs its
         # expander back
         self.tree.setRootIsDecorated(True)
@@ -449,6 +450,7 @@ class LayersPanel(QWidget):
         # gives the dock.
         self.tree.setIndentation(12)
         self.tree.setUniformRowHeights(True)
+        self.tree.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         # edge to edge in its panel, the way the rows of Properties are
         self.tree.setStyleSheet("QTreeWidget { border: none; }")
         self.tree.setDragEnabled(True)
@@ -508,6 +510,23 @@ class LayersPanel(QWidget):
         btn_del.setToolTip("Delete selected layer")
         btn_del.clicked.connect(self._delete_layer)
 
+        self.search = QLineEdit()
+        self.search.setObjectName("layerSearch")
+        self.search.setPlaceholderText("Search layers")
+        self.search.setAccessibleName("Search layers")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._search_changed)
+        self._query = ""
+        self.styles = QToolButton()
+        self.styles.setText("Styles")
+        self.styles.setCheckable(True)
+        self.styles.setToolTip("Show linetype, lineweights and cut styles")
+        self.styles.toggled.connect(self._show_styles)
+        filter_row = QHBoxLayout()
+        filter_row.setContentsMargins(4, 2, 4, 0)
+        filter_row.addWidget(self.search, 1)
+        filter_row.addWidget(self.styles)
+
         btns = QHBoxLayout()
         btns.setContentsMargins(4, 2, 4, 4)
         btns.addWidget(btn_add)
@@ -528,11 +547,62 @@ class LayersPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
         layout.addWidget(self.tree, 1)
+        layout.addLayout(filter_row)
         layout.addLayout(btns)
 
         scene.add_listener(self.rebuild, kinds=("objects", "layers"))
+        show_styles = bool(config and config.get("window", "layer_styles"))
+        self.styles.setChecked(show_styles)
+        self._show_styles(show_styles)
         self.rebuild()
+
+    def _show_styles(self, shown):
+        if self.config is not None and shown != bool(self.config.get("window", "layer_styles")):
+            self.config.set("window", "layer_styles", shown)
+        self.tree.setHeaderHidden(not shown)
+        header = self.tree.header()
+        for column, width in enumerate((112, 95, 116, 128, 132), _FIRST_STYLE_COL):
+            self.tree.setColumnHidden(column, not shown)
+            if shown:
+                header.resizeSection(column, width)
         self.tree.size_columns()
+        if shown:
+            header.setSectionResizeMode(_NAME_COL, QHeaderView.ResizeMode.Interactive)
+            # The dock may still be taking on its saved width at startup.
+            # Give the style view a usable name and room for the first style.
+            header.resizeSection(_NAME_COL, 124)
+        else:
+            self.tree.horizontalScrollBar().setValue(0)
+
+    def _search_changed(self, text):
+        if not self._query:
+            self._remember_picked()
+        self._query = text.strip().casefold()
+        selected = self._selected_layer_ids()
+        self._updating = True
+        self._apply_search()
+        self._updating = False
+        if selected != self._selected_layer_ids():
+            self.pickedChanged.emit()
+
+    def _apply_search(self):
+        self.tree.setDragEnabled(not self._query)
+        self.tree.setAcceptDrops(not self._query)
+
+        def display(item):
+            child_matches = [display(item.child(i)) for i in range(item.childCount())]
+            key = item.toolTip(_NAME_COL).casefold()
+            show = not self._query or self._query in key or any(child_matches)
+            item.setHidden(not show)
+            if not show:
+                item.setSelected(False)
+            if item.childCount():
+                item.setExpanded(any(child_matches) if self._query else
+                                 self._layer_id(item) not in self._collapsed)
+            return show
+
+        for i in range(self.tree.topLevelItemCount()):
+            display(self.tree.topLevelItem(i))
 
     def width_short_by(self) -> int:
         """How many pixels the panel is short of showing every column.
@@ -570,6 +640,8 @@ class LayersPanel(QWidget):
             if layer.parent is None or layer.parent not in known:
                 self._add_row(layer, None, counts)
         self._restore_picked(picked)
+        if self._query:
+            self._apply_search()
         self._updating = False
 
     def _add_row(self, layer, parent_item, counts):
@@ -578,7 +650,17 @@ class LayersPanel(QWidget):
         label = f"{layer.name}" + (f"  ({n})" if n else "")
         if layer.id == self.scene.layers.current_id:
             label = "● " + label
-        item = QTreeWidgetItem([label, "", "", ""])
+        print_weight = f"{layer.print_width:g} mm" if layer.print_width else "Default"
+        cut_line = (f"{layer.cut_line_width:g} mm · {layer.cut_line_color}"
+                    if layer.cut_line_width else "Off")
+        values = (layer.linetype, print_weight, f"{layer.lineweight:g} px",
+                  cut_line, _layout.pattern_label(layer.hatch))
+        item = QTreeWidgetItem([label, "", "", "", *values])
+        for column, (heading, value) in enumerate(zip(_STYLE_COLUMNS, values),
+                                                  _FIRST_STYLE_COL):
+            item.setToolTip(column, f"{heading}: {value}")
+        source = "Pinned on this layer" if layer.screen_pinned else "Follows print weight"
+        item.setToolTip(_FIRST_STYLE_COL + 2, f"Viewport weight: {values[2]} · {source}")
         item.setData(_NAME_COL, Qt.ItemDataRole.UserRole, layer.id)
         item.setData(_NAME_COL, _COUNT_ROLE, n)
         item.setData(_NAME_COL, _CURRENT_ROLE,
@@ -643,9 +725,10 @@ class LayersPanel(QWidget):
         current = self.tree.currentItem()
         # A branch is open unless the user closed it, so a layer that
         # arrives inside one is on screen without being hunted for.
-        self._collapsed = {
-            layer_id for layer_id, item in self._all_rows().items()
-            if item.childCount() and not item.isExpanded()}
+        if not self._query:
+            self._collapsed = {
+                layer_id for layer_id, item in self._all_rows().items()
+                if item.childCount() and not item.isExpanded()}
         return (self._selected_layer_ids(),
                 None if current is None else self._layer_id(current))
 
