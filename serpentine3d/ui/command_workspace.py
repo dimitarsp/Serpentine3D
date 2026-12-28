@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
+from . import theme
 from .workspace_icons import workspace_icon
 
 
@@ -24,45 +25,29 @@ class CommandWorkspace(QWidget):
         self.console = None
         self._order = "script-first"
         self._collapsed = False
+        self._prompt_minimized = False
+        self._prompt_busy = False
         self._expanded_height = 360
         self._pane_widths = {}
         self.setObjectName("commandWorkspace")
         self.setSizePolicy(QSizePolicy.Policy.Expanding,
                            QSizePolicy.Policy.Preferred)
-        self.setStyleSheet("""
-            QWidget#commandWorkspace { background: #202226; color: #d4d6d5; }
-            QFrame#workspaceComposer { background: #242529;
-                border-top: 1px solid #383a3c; }
-            QFrame#workspaceComposer[mode="ai"] { border-color: #477d73; }
-            QPushButton, QToolButton { background: transparent; color: #adb3b4;
-                border: 1px solid transparent; border-radius: 3px;
-                padding: 3px 8px; }
-            QPushButton:hover, QToolButton:hover { background: #33363a;
-                color: #e7e7de; }
-            QPushButton:disabled, QToolButton:disabled { color: #62676b; }
-            QPushButton:checked, QToolButton:checked { background: #39372f; color: #dbc087;
-                border-bottom-color: #aa8b49; }
-            QPushButton#workspaceAssistant:checked, QPushButton#aiMode:checked { background: #29473f;
-                color: #9bd3c3; border-bottom-color: #4c8273; }
-            QPushButton#workspaceScript:checked { background: #2c343f;
-                color: #bacbdf; border-bottom-color: #657d98; }
-            QPushButton#workspaceSubmit { background: #39372f;
-                color: #dbc087; padding: 3px 10px; }
-            QPushButton#workspaceSubmit[mode="ai"] { background: #294b42;
-                color: #a9dfce; border-color: #4c8273; }
-            QSplitter::handle { background: #303236; width: 3px; }
-            QSplitter::handle:hover { background: #867352; }
-            QToolButton::menu-indicator { image: none; width: 0px; }
-        """)
+        self.apply_appearance()
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(tab_row)
 
-        # Space tabs and workspace controls share one strip, leaving the
-        # vertical room to the drawing and the pane contents.
+        # Space tabs and workspace controls share one strip.
         toolbar = tab_row.layout()
         toolbar.setContentsMargins(0, 0, 2, 0)
+        self.prompt_toggle = QToolButton()
+        self.prompt_toggle.setObjectName("commandPromptToggle")
+        self.prompt_toggle.setIcon(workspace_icon("command"))
+        self.prompt_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.prompt_toggle.clicked.connect(self._toggle_prompt)
+        toolbar.addWidget(self.prompt_toggle)
         self.assistant_toggle = self._toggle("Assistant")
         self.script_toggle = self._toggle("Script")
         self.assistant_toggle.setObjectName("workspaceAssistant")
@@ -175,6 +160,36 @@ class CommandWorkspace(QWidget):
         self._update_composer()
         self._update_collapse_control()
 
+    def apply_appearance(self):
+        look = theme.appearance(self.window.cfg)
+        self.setStyleSheet(look.style("""
+            QWidget#commandWorkspace { background: #232427; color: #cfd0d2; }
+            QFrame#workspaceComposer { background: #26272b;
+                border-top: 1px solid #3d3e44; }
+            QFrame#workspaceComposer[mode="ai"] { border-color: #477d73; }
+            QPushButton, QToolButton { background: transparent; color: #9a9b9e;
+                border: 1px solid transparent; border-radius: 5px;
+                padding: 3px 8px; }
+            QPushButton:hover, QToolButton:hover { background: #3a3b41;
+                color: #e8e9ea; }
+            QPushButton:disabled, QToolButton:disabled { color: #62676b; }
+            QPushButton:checked, QToolButton:checked, QPushButton#workspaceSubmit {
+                background: #4a3f28; color: #f0d9a8; border-bottom-color: #8a6a2f; }
+            QToolButton#commandPromptToggle[compact="true"] {
+                background: #2e2f34; border-color: #3d3e44; color: #cfd0d2; }
+            QToolButton#commandPromptToggle:hover { border-color: #d9a441; }
+            QPushButton#workspaceAssistant:checked, QPushButton#aiMode:checked {
+                background: #29473f; color: #9bd3c3; border-bottom-color: #4c8273; }
+            QPushButton#workspaceScript:checked { background: #2c343f;
+                color: #bacbdf; border-bottom-color: #657d98; }
+            QPushButton#workspaceSubmit { padding: 3px 10px; }
+            QPushButton#workspaceSubmit[mode="ai"] { background: #294b42;
+                color: #a9dfce; border-color: #4c8273; }
+            QSplitter::handle { background: #3d3e44; width: 3px; }
+            QSplitter::handle:hover { background: #8a6a2f; }
+            QToolButton::menu-indicator { image: none; width: 0px; }
+        """))
+
     @staticmethod
     def _toggle(text):
         button = QPushButton(text)
@@ -183,7 +198,7 @@ class CommandWorkspace(QWidget):
         return button
 
     def sizeHint(self):
-        if self._collapsed:
+        if self._collapsed or self._prompt_minimized:
             return QSize(1000, self.minimumSizeHint().height())
         if self.script_toggle.isChecked():
             return QSize(1000, min(360, max(280, int(self.window.height() * .34))))
@@ -233,7 +248,8 @@ class CommandWorkspace(QWidget):
         button.setChecked(shown)
         button.blockSignals(False)
         self._panes[name].setVisible(shown)
-        if shown and self._collapsed:
+        if shown:
+            self.set_prompt_minimized(False)
             self.set_collapsed(False)
         self._restore_widths()
         preferred_height = self.sizeHint().height()
@@ -251,7 +267,7 @@ class CommandWorkspace(QWidget):
                 else ["history", "assistant", "script"])
 
     def _remember_widths(self):
-        if self._collapsed:
+        if self._collapsed or self._prompt_minimized:
             return
         names = self._active_names()
         widths = {name: self.splitter.sizes()[self.splitter.indexOf(self._panes[name])]
@@ -350,26 +366,63 @@ class CommandWorkspace(QWidget):
             "chevron-up" if self._collapsed else "chevron-down"))
         self.collapse_button.setAccessibleName(label)
         self.collapse_button.setToolTip(label)
-        self.expand_button.setEnabled(not self._collapsed)
+        self.collapse_button.setEnabled(not self._prompt_minimized)
+        self.expand_button.setEnabled(not self._collapsed or self._prompt_minimized)
+        minimized = self._prompt_minimized
+        prompt = "Restore command prompt" if minimized else "Minimize command prompt"
+        self.prompt_toggle.setText("Command" if minimized and not self._prompt_busy else "")
+        self.prompt_toggle.setAccessibleName(prompt)
+        self.prompt_toggle.setToolTip(prompt)
+        self.prompt_toggle.setProperty("compact", minimized)
+        self.prompt_toggle.style().unpolish(self.prompt_toggle)
+        self.prompt_toggle.style().polish(self.prompt_toggle)
+
+    def _toggle_prompt(self):
+        self.set_prompt_minimized(not self._prompt_minimized)
+        if not self._prompt_minimized:
+            self.focus_input()
+
+    def set_prompt_minimized(self, minimized):
+        if minimized == self._prompt_minimized:
+            return
+        self._remember_widths()
+        if minimized and not self._collapsed:
+            self._expanded_height = self.height()
+        self._prompt_minimized = minimized
+        self._sync_visibility()
+
+    def set_prompt_busy(self, busy):
+        if busy == self._prompt_busy:
+            return
+        self._prompt_busy = busy
+        if self._prompt_minimized:
+            self._sync_visibility()
 
     def set_collapsed(self, collapsed):
         if collapsed == self._collapsed:
             return
         self._remember_widths()
-        if collapsed:
+        if collapsed and not self._prompt_minimized:
             self._expanded_height = self.height()
         self._collapsed = collapsed
-        self.splitter.setVisible(not collapsed)
+        self._sync_visibility()
+
+    def _sync_visibility(self):
+        compact = self._collapsed or self._prompt_minimized
+        self.splitter.setVisible(not compact)
+        self.composer.setVisible(not self._prompt_minimized or self._prompt_busy)
         self._update_collapse_control()
-        if not collapsed:
+        if not compact:
             self._restore_widths()
         self.layout().activate()
         if hasattr(self.window, "_cmd_dock"):
-            height = self.minimumSizeHint().height() if collapsed else self._expanded_height
+            height = (self.minimumSizeHint().height() if compact
+                      else self._expanded_height)
             self.window.resizeDocks([self.window._cmd_dock], [height],
                                     Qt.Orientation.Vertical)
 
     def expand(self):
+        self.set_prompt_minimized(False)
         self.set_collapsed(False)
         height = min(int(self.window.height() * .62), self.height() + 180)
         self.window.resizeDocks([self.window._cmd_dock], [height],
@@ -383,6 +436,7 @@ class CommandWorkspace(QWidget):
             "order": self._order,
             "widths": self._pane_widths,
             "collapsed": self._collapsed,
+            "prompt_minimized": self._prompt_minimized,
             "expanded_height": self._expanded_height,
         })
 
@@ -399,6 +453,8 @@ class CommandWorkspace(QWidget):
                                          for w in value.values())}
         self._restore_widths()
         self.set_collapsed(bool(cfg.get("workspace", "collapsed", default=False)))
+        self.set_prompt_minimized(bool(cfg.get("workspace", "prompt_minimized",
+                                               default=False)))
         height = cfg.get("workspace", "expanded_height", default=360)
         if isinstance(height, (int, float)) and height > 0:
             self._expanded_height = int(height)

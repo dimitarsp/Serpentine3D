@@ -76,13 +76,13 @@ def lens_text(vp) -> str:
     return f"{round(vp.camera.focal_length * 2) / 2:g} mm"
 
 
-def pane_summary(vp, frame: bool = False) -> str:
+def pane_summary(vp, frame: bool = False, *, lens: bool = True) -> str:
     """What the pane is set to after its name: the mode, then the lens if
     it has one, then stereo. A parallel view has no lens to give, and a
     sheet no camera. `frame` adds the frame guide, for the card's line."""
     parts = [vp.display_mode.capitalize()]
     model = getattr(vp, "space", "model") == "model"
-    if model and vp.camera.projection != "parallel":
+    if lens and model and vp.camera.projection != "parallel":
         parts.append(lens_text(vp))
     if frame and model and vp.frame_aspect:
         parts.append(_frame_name(vp.frame_aspect))
@@ -256,6 +256,11 @@ class ViewCard(QWidget):
     openChanged = Signal(bool)
     moreChanged = Signal(bool)
     contentChanged = Signal()       # rows shown or hidden: a new height
+
+    def apply_appearance(self, look):
+        self.setStyleSheet(look.style(_QSS))
+        self.head.kind.setStyleSheet(
+            f"color: {look.color(theme.ACCENT)}; background: transparent;")
 
     def __init__(self, viewport_source, parent=None):
         super().__init__(parent)

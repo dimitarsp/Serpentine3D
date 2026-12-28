@@ -498,4 +498,4 @@ def test_the_title_says_when_a_pane_is_in_stereo(win):
 def test_the_title_bar_follows_a_lens_set_on_the_card(win):
     _card(win).set_lens(85)
     bar = win.viewport.parentWidget().titleBarWidget()
-    assert "85 mm" in bar.button.text()
+    assert "85 mm" in bar.button.toolTip()

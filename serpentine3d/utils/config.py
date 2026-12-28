@@ -133,6 +133,7 @@ DEFAULTS = {
         "pinned": [],
     },
     "display": {
+        "theme": "slate",
         "grid_extent": 100,
         "grid_major": 10,
         # What a fresh viewport shows: shaded | wireframe | ghosted | zebra
@@ -161,6 +162,7 @@ DEFAULTS = {
         # A default only: anyone who leaves in a single view gets one back.
         "layout": "quad",
         "toolbar_columns": 1,
+        "interface_style": "classic",
     },
 }
 

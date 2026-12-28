@@ -11,25 +11,6 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDockWidget, QHBoxLayout, QLabel, QToolButton, QWidget
 
-from . import theme
-
-_QSS = (
-    "#dockTitle { background: #2e2f34; border-bottom: 1px solid #1b1c1f; }"
-    # transparent, or the app theme's panel grey shows as a box behind each
-    "#dockTitle QLabel { color: #9a9b9e; font-size: 12px;"
-    " background: transparent; }"
-    "#dockTitle QToolButton { color: #77787e; border: none; padding: 0 3px;"
-    " background: transparent; }"
-    "#dockTitle QToolButton:hover { color: #e8e9ea; }"
-    "#dockTitle QTabBar { background: transparent; font-size: 12px; }"
-    "#dockTitle QTabBar::tab { background: transparent; color: #9a9b9e;"
-    " padding: 3px 8px; margin: 0; border: none;"
-    " border-bottom: 2px solid transparent; max-width: 150px; }"
-    "#dockTitle QTabBar::tab:selected { color: #e8e9ea;"
-    f" border-bottom-color: {theme.ACCENT}; }}"
-    "#dockTitle QTabBar::tab:hover:!selected { color: #cfd0d2; }"
-)
-
 
 class DockTitleBar(QWidget):
     """Icon, name, then whatever a subclass puts in `row`, then the dock's
@@ -40,7 +21,6 @@ class DockTitleBar(QWidget):
         self._dock = dock
         self.setObjectName("dockTitle")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(_QSS)
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(8, 0, 4, 0)
         self.row.setSpacing(6)

@@ -116,18 +116,20 @@ def _section(title: str, subtitle: str) -> QWidget:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, window):
+    def __init__(self, window, *, page=None):
         super().__init__(window)
         self.window = window
         self.cfg = window.cfg
         self.setWindowTitle("Serpentine3D Settings")
-        self.resize(760, 620)
+        self.resize(890, 660)
         untether(self, over=window)   # a panel you read beside the drawing
 
         self.sidebar = QListWidget()
         self.sidebar.setFixedWidth(160)
         self.pages = QStackedWidget()
-        for name, builder in [
+        from .appearance_gallery import AppearanceGallery
+        pages = [
+            ("Appearance", lambda: AppearanceGallery(window)),
             ("Mouse", self._mouse_page),
             ("Shortcuts", self._shortcuts_page),
             ("Aliases", self._aliases_page),
@@ -135,11 +137,14 @@ class SettingsDialog(QDialog):
             ("Display", self._display_page),
             ("Assistant", self._assistant_page),
             ("Updates", self._updates_page),
-        ]:
+        ]
+        for name, builder in pages:
             self.sidebar.addItem(name)
             self.pages.addWidget(builder())
         self.sidebar.currentRowChanged.connect(self.pages.setCurrentIndex)
-        self.sidebar.setCurrentRow(0)
+        names = [name for name, _ in pages]
+        self.sidebar.setCurrentRow(names.index(page) if page in names
+                                   else names.index("Mouse"))
 
         btn_defaults = QPushButton("Restore Defaults")
         btn_defaults.clicked.connect(self._restore_defaults)

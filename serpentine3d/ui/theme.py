@@ -1,12 +1,11 @@
-"""Serpentine3D dark theme: muted greys with a warm serpentine3d-gold accent."""
+"""Interface palettes and their matching model-space backgrounds."""
+
+import re
+from dataclasses import dataclass, field
 
 # viewport colors (linear-ish RGB floats)
 VIEWPORT_BG_TOP = (0.16, 0.165, 0.18)
 VIEWPORT_BG_BOTTOM = (0.10, 0.105, 0.12)
-# A text background is the drawing's own colour, the middle of its gradient,
-# so it reads as a gap cut out of whatever lies behind the lettering.
-TEXT_BACKGROUND = tuple((a + b) / 2 for a, b in zip(VIEWPORT_BG_TOP,
-                                                    VIEWPORT_BG_BOTTOM))
 GRID_MINOR = (1.0, 1.0, 1.0, 0.055)
 GRID_MAJOR = (1.0, 1.0, 1.0, 0.11)
 GRID_AXIS_X = (0.75, 0.33, 0.32, 0.85)
@@ -358,7 +357,151 @@ QCheckBox::indicator:checked {
     background: #d9a441;
     border-color: #d9a441;
 }
+
+QMainWindow#viewportArea::separator {
+    width: 5px;
+    height: 5px;
+}
+QToolButton#viewportMenu, QToolButton#appearanceButton {
+    background: #232427;
+    border: 1px solid #45464d;
+    border-radius: 6px;
+    padding: 3px 9px;
+    font-weight: 600;
+}
+QToolButton#viewportMenu[active="true"] { border-color: #8a6a2f; }
+QToolButton#viewportMenu:hover, QToolButton#appearanceButton:hover {
+    background: #3a3b41;
+    border-color: #d9a441;
+}
+QToolButton#viewportMenu::menu-indicator { image: none; width: 0; }
+QLabel#appearanceHeading { font-size: 16px; font-weight: 600; }
+QToolButton#appearanceCard {
+    background: #232427;
+    border: 1px solid #45464d;
+    padding: 8px;
+    min-width: 144px;
+}
+QToolButton#appearanceCard:hover { border-color: #9a9b9e; }
+QToolButton#appearanceCard:checked { border: 2px solid #d9a441; padding: 7px; }
+
+QTabBar#spaceTabs::tab {
+    padding: 4px 14px;
+    background: #2b2c30;
+    border: 1px solid #1b1c1f;
+    border-bottom: none;
+}
+QTabBar#spaceTabs::tab:selected { background: #4a3f28; color: #f0d9a8; }
+QToolButton#addSpaceTab {
+    padding: 1px 8px;
+    background: #232427;
+    border: 1px solid #1b1c1f;
+    font-size: 14px;
+}
+QToolButton#addSpaceTab:hover { background: #3a3b41; color: #e8e9ea; }
+QToolButton#addSpaceTab::menu-indicator { width: 9px; }
+
+#dockTitle { background: #2e2f34; border-bottom: 1px solid #1b1c1f; }
+#dockTitle QLabel { color: #9a9b9e; font-size: 12px; background: transparent; }
+#dockTitle QToolButton { color: #9a9b9e; border: none; padding: 0 3px; }
+#dockTitle QToolButton:hover { color: #e8e9ea; }
+#dockTitle QTabBar { background: transparent; font-size: 12px; }
+#dockTitle QTabBar::tab {
+    background: transparent; color: #9a9b9e;
+    padding: 3px 8px; margin: 0; border: none;
+    border-bottom: 2px solid transparent; max-width: 150px;
+}
+#dockTitle QTabBar::tab:selected { color: #e8e9ea; border-bottom-color: #d9a441; }
+#dockTitle QTabBar::tab:hover:!selected { color: #cfd0d2; }
+
+QPlainTextEdit#commandHistory {
+    background: #1b1c1f; border: none; color: #9a9b9e; padding: 2px 6px;
+}
 """
+
+
+@dataclass(frozen=True)
+class Appearance:
+    label: str
+    canvas_top: tuple
+    canvas_bottom: tuple
+    grid_minor: tuple = GRID_MINOR
+    grid_major: tuple = GRID_MAJOR
+    colors: dict = field(default_factory=dict)
+
+    @property
+    def text_background(self):
+        """Use the midpoint of the canvas gradient behind model text."""
+        return tuple((top + bottom) / 2
+                     for top, bottom in zip(self.canvas_top, self.canvas_bottom))
+
+    def color(self, classic):
+        return self.colors.get(classic, classic)
+
+    def style(self, stylesheet):
+        return re.sub(r"#[0-9a-fA-F]{6}\b",
+                      lambda match: self.colors.get(match[0].lower(), match[0]),
+                      stylesheet)
+
+
+APPEARANCES = {
+    "slate": Appearance(
+        "Slate", (0.18, 0.235, 0.28), (0.105, 0.145, 0.18),
+        (0.68, 0.80, 0.88, 0.075), (0.68, 0.80, 0.88, 0.16),
+        {"#26272b": "#1c252e", "#1b1c1f": "#111920", "#2b2c30": "#18212a",
+         "#2e2f34": "#222e39", "#232427": "#19232c", "#1e1f22": "#141e27",
+         "#35363c": "#263642", "#3a3b41": "#2c414e", "#3d3e44": "#30424f",
+         "#45464d": "#3a505e", "#4a4b52": "#476170", "#3f4047": "#314a57",
+         "#55565e": "#52717e", "#cfd0d2": "#d4e0e8", "#9a9b9e": "#9caebd",
+         "#d9a441": "#78d8cd", "#8a6a2f": "#477d7f", "#4a3f28": "#25434a",
+         "#f0d9a8": "#c2f4ec"}),
+    "studio": Appearance(
+        "Studio", (0.34, 0.365, 0.345), (0.235, 0.26, 0.25),
+        (0.86, 0.87, 0.80, 0.075), (0.86, 0.87, 0.80, 0.16),
+        {"#26272b": "#282925", "#1b1c1f": "#1a1b18", "#2b2c30": "#232420",
+         "#2e2f34": "#2e302a", "#232427": "#242621", "#1e1f22": "#1d1f1b",
+         "#35363c": "#373a32", "#3a3b41": "#3b4036", "#3d3e44": "#3d443a",
+         "#45464d": "#4b5145", "#4a4b52": "#52584d", "#3f4047": "#45493e",
+         "#55565e": "#62695c", "#cfd0d2": "#e0e1d8", "#9a9b9e": "#aaa99d",
+         "#d9a441": "#e9ab89", "#8a6a2f": "#94644d", "#4a3f28": "#4b382d",
+         "#f0d9a8": "#f8d7c6"}),
+    "violet": Appearance(
+        "Violet", (0.25, 0.225, 0.33), (0.14, 0.12, 0.20),
+        (0.85, 0.78, 0.99, 0.075), (0.85, 0.78, 0.99, 0.16),
+        {"#26272b": "#262335", "#1b1c1f": "#181622", "#2b2c30": "#211e30",
+         "#2e2f34": "#302b43", "#232427": "#211e2c", "#1e1f22": "#1a1826",
+         "#35363c": "#3a344f", "#3a3b41": "#453d60", "#3d3e44": "#443b5c",
+         "#45464d": "#50466a", "#d9a441": "#c5a9ff", "#8a6a2f": "#795dae",
+         "#4a3f28": "#453457", "#f0d9a8": "#efdeff"}),
+    "graphite": Appearance(
+        "Graphite", (0.35, 0.37, 0.40), (0.245, 0.26, 0.285),
+        (0.90, 0.93, 0.97, 0.075), (0.90, 0.93, 0.97, 0.16),
+        {"#26272b": "#202225", "#1b1c1f": "#151618", "#2b2c30": "#1c1e21",
+         "#2e2f34": "#292c30", "#232427": "#202225", "#1e1f22": "#17191b",
+         "#35363c": "#33373b", "#3a3b41": "#3e4449", "#3d3e44": "#3a3f43",
+         "#45464d": "#454d53", "#d9a441": "#abc2e5", "#8a6a2f": "#627c9f",
+         "#4a3f28": "#34455b", "#f0d9a8": "#deebff"}),
+    "classic": Appearance("Classic", VIEWPORT_BG_TOP, VIEWPORT_BG_BOTTOM),
+}
+DEFAULT_APPEARANCE = "slate"
+
+
+def appearance(config):
+    key = config.get("display", "theme") if config is not None else "classic"
+    return APPEARANCES.get(key if isinstance(key, str) else None,
+                           APPEARANCES[DEFAULT_APPEARANCE])
+
+
+def apply_appearance(app, config):
+    look = appearance(config)
+    stylesheet = look.style(QSS)
+    if look is not APPEARANCES["classic"]:
+        stylesheet += """
+            QToolButton, QLineEdit, QPushButton, QComboBox { border-radius: 6px; }
+            QToolBar#toolPalette { padding: 5px; }
+        """
+    if app.styleSheet() != stylesheet:
+        app.setStyleSheet(stylesheet)
 
 
 def apply_interface_font(app, family: str) -> None:

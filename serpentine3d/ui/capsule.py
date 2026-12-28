@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
 
 from ..commands.base import resolve
 from . import capsule_model as cm
+from . import theme
 from .icons import command_icon
 
 GAP = 14              # between the pill and the panes' edge
@@ -216,7 +217,7 @@ class CapsuleWidget(QWidget):
         self.capsule = capsule
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setStyleSheet(_STYLE)
+        self.setStyleSheet(theme.appearance(capsule.window.cfg).style(_STYLE))
         self.row: QWidget | None = None
         self._press: QPoint | None = None
         self._grab = QPoint()            # where on the pill the drag took it
@@ -251,13 +252,18 @@ class CapsuleWidget(QWidget):
                 p.drawRoundedRect(pill.adjusted(-grow, -grow + 2,
                                                 grow, grow + 2),
                                   radius + grow, radius + grow)
-        body = QColor(42, 43, 48, int(150 + 92 * t))
+        look = theme.appearance(self.capsule.window.cfg)
+        body = QColor(look.color("#2b2c30"))
+        body.setAlpha(int(150 + 92 * t))
         if t < 0.5:
             # nearly closed it reads as a handle, light on the model, and
             # gold while a command waits behind it
-            body = (QColor(217, 164, 65, 230) if self.capsule.busy_tint
-                    else QColor(226, 227, 230, 220) if self.capsule.near
-                    else QColor(200, 201, 205, 160))
+            if self.capsule.busy_tint:
+                body = QColor(look.color(theme.ACCENT))
+                body.setAlpha(230)
+            else:
+                body = (QColor(226, 227, 230, 220) if self.capsule.near
+                        else QColor(200, 201, 205, 160))
         path = QPainterPath()
         path.addRoundedRect(pill, radius, radius)
         p.fillPath(path, body)
@@ -401,6 +407,15 @@ class Capsule(QObject):
         window.command_line.input.textChanged.connect(self._typed)
 
     # -- public --
+
+    def apply_appearance(self):
+        widget = self.widget
+        if widget is not None:
+            stylesheet = theme.appearance(self.window.cfg).style(_STYLE)
+            widget.setStyleSheet(stylesheet)
+            if widget.row is not None:
+                widget.row.setStyleSheet(stylesheet)
+            widget.update()
 
     @property
     def widget(self) -> CapsuleWidget | None:
@@ -665,7 +680,7 @@ class Capsule(QObject):
     def _new_row(self, upright=None):
         row = QWidget()
         row.setObjectName("capsuleRow")
-        row.setStyleSheet(_STYLE)
+        row.setStyleSheet(theme.appearance(self.window.cfg).style(_STYLE))
         upright = self.upright if upright is None else upright
         layout = QVBoxLayout(row) if upright else QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
